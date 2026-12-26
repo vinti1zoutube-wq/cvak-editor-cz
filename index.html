@@ -1,0 +1,93 @@
+<!doctype html><html lang="cs"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cvak – editor videí</title><link rel="icon" href="icon.svg">
+<style>
+body{margin:0;font:15px system-ui,sans-serif;background:#191130;color:#f3efff}
+header{display:flex;gap:10px;align-items:center;padding:10px 16px}header img{width:34px}h1{font-size:20px;margin:0;flex:1}
+main{display:flex;flex-wrap:wrap;gap:16px;padding:0 16px 16px}
+#stage{flex:2 1 320px;text-align:center}canvas{max-width:100%;max-height:55vh;background:#000}
+aside{flex:1 1 260px}fieldset{border:1px solid #4a3a7a;border-radius:8px;margin:0 0 10px}
+button,input,select,.file{font:inherit;background:#32245c;color:inherit;border:0;border-radius:6px;padding:7px 10px;margin:3px;cursor:pointer}
+.main{background:#ffc53d;color:#2b1d52;font-weight:700}input[type=number]{width:70px}input[type=file]{display:none}
+#line{display:flex;overflow-x:auto;padding:0 16px 16px;min-height:52px}
+#line button{flex:none;height:48px;overflow:hidden;white-space:nowrap;border:2px solid transparent}#line .on{border-color:#ffc53d}
+#seek{width:95%}
+</style>
+<header><img src="icon.svg" alt=""><h1>Cvak</h1><button class="main" id="exp">Exportovat video</button></header>
+<main>
+<div id="stage"><canvas id="c" width="720" height="1280"></canvas><br>
+<input id="seek" type="range" min="0" value="0" step="0.01" aria-label="Pozice"><br>
+<button id="play">Přehrát</button> <span id="time">0.0 / 0.0 s</span></div>
+<aside>
+<label class="file main">Nahrát videa a fotky<input id="files" type="file" accept="video/*,image/*" multiple></label>
+<label class="file">Přidat hudbu<input id="music" type="file" accept="audio/*"></label>
+<fieldset><legend>Projekt</legend>
+<select id="fmt" aria-label="Formát"><option value="720x1280">9:16 TikTok</option><option value="1280x720">16:9 YouTube</option><option value="1080x1080">1:1 čtverec</option></select>
+<select id="tpl" aria-label="Šablona"><option value="">Šablona…</option></select></fieldset>
+<fieldset><legend>Vybraný klip</legend>
+<label>Od <input id="in" type="number" step="0.1" min="0"></label><label>Do <input id="out" type="number" step="0.1" min="0"></label><br>
+<label>Rychlost <select id="speed"><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option></select></label>
+<label>Hlasitost <input id="vol" type="range" min="0" max="1" step="0.05"></label><br>
+<label>Filtr <select id="filter"></select></label><br>
+<button id="split">Rozdělit</button><button id="left">Posunout vlevo</button><button id="right">Posunout vpravo</button><button id="del">Smazat klip</button></fieldset>
+<fieldset><legend>Text</legend>
+<input id="txt" placeholder="Napiš text"><input id="col" type="color" value="#ffffff" aria-label="Barva">
+<select id="pos" aria-label="Umístění"><option value="0.15">Nahoře</option><option value="0.5">Uprostřed</option><option value="0.85" selected>Dole</option></select>
+<label>Délka (s) <input id="len" type="number" value="3" min="0.5" step="0.5"></label>
+<button id="addt">Přidat text</button><div id="texts"></div></fieldset>
+</aside></main>
+<div id="line"></div>
+<script>
+const $=i=>document.getElementById(i),c=$('c'),g=c.getContext('2d');
+const F={'Bez filtru':'none','Černobílý':'grayscale(1)','Retro':'sepia(.7) contrast(1.1)','Živý':'saturate(1.7)','Chladný':'hue-rotate(20deg) saturate(.8)','Světlý':'brightness(1.25)','Rozmazaný':'blur(6px)'};
+const T={'Vlog':['Můj den','Živý',.15,'#ffc53d'],'Vzpomínky':['Vzpomínky','Retro',.85,'#fff1d0'],'Film':['Kapitola první','Černobílý',.5,'#ffffff'],'Narozeniny':['Všechno nejlepší!','Živý',.5,'#ff8fc7']};
+for(const k in F)$('filter').add(new Option(k));for(const k in T)$('tpl').add(new Option(k));
+let clips=[],texts=[],sel=null,t=0,playing=false,last=0,rec=null,music=null,ac,out;
+function audio(el){if(!ac){ac=new AudioContext();out=ac.createMediaStreamDestination()}const v=ac.createGain();ac.createMediaElementSource(el).connect(v);v.connect(ac.destination);v.connect(out);return v}
+const dur=k=>(k.out-k.in)/k.speed,total=()=>clips.reduce((s,k)=>s+dur(k),0);
+function at(x){let s=0;for(const k of clips){if(x<s+dur(k))return[k,x-s];s+=dur(k)}const k=clips.at(-1);return k?[k,dur(k)]:[]}
+function media(file){return new Promise((ok,no)=>{const img=file.type.startsWith('image'),el=img?new Image():document.createElement('video');
+ el.onerror=no;el[img?'onload':'onloadeddata']=()=>ok({name:file.name,el,img,in:0,out:img?3:el.duration,max:img?3600:el.duration,speed:1,vol:1,filter:'Bez filtru',gain:img?null:audio(el)});
+ el.preload='auto';el.playsInline=true;el.onseeked=()=>draw();el.src=URL.createObjectURL(file)})}
+$('files').onchange=async e=>{for(const f of e.target.files){try{clips.push(await media(f))}catch{alert('Soubor nejde otevřít: '+f.name)}}sel=sel||clips[0];e.target.value='';ui()};
+$('music').onchange=e=>{const f=e.target.files[0];if(!f)return;stop();if(music)music.pause();music=new Audio(URL.createObjectURL(f));audio(music)};
+function sync(){const[k,l]=at(t);for(const x of clips)if(!x.img&&(!k||x.el!==k.el||!playing))x.el.pause();
+ if(!k||k.img)return;const v=k.el,w=k.in+l*k.speed;v.playbackRate=k.speed;k.gain.gain.value=k.vol;
+ if(Math.abs(v.currentTime-w)>(playing?.3:.03))v.currentTime=w;if(playing&&v.paused)v.play()}
+function draw(){g.filter='none';g.fillStyle='#000';g.fillRect(0,0,c.width,c.height);const[k]=at(t);
+ if(k){const e=k.el,w=e.videoWidth||e.naturalWidth,h=e.videoHeight||e.naturalHeight,s=Math.min(c.width/w,c.height/h);
+ g.filter=F[k.filter];g.drawImage(e,(c.width-w*s)/2,(c.height-h*s)/2,w*s,h*s);g.filter='none'}
+ g.font='bold '+c.width/12+'px system-ui';g.textAlign='center';g.lineWidth=c.width/90;g.strokeStyle='#000';
+ for(const x of texts)if(t>=x.start&&t<x.end){g.fillStyle=x.col;g.strokeText(x.text,c.width/2,c.height*x.pos,c.width*.95);g.fillText(x.text,c.width/2,c.height*x.pos,c.width*.95)}
+ $('seek').max=total();$('seek').value=t;$('time').textContent=t.toFixed(1)+' / '+total().toFixed(1)+' s'}
+function loop(now){if(!playing)return;t+=Math.min((now-last)/1000,.1);last=now;
+ if(t>=total()){t=total();draw();stop();return}sync();draw();requestAnimationFrame(loop)}
+async function start(){if(!clips.length)return;if(ac)await ac.resume();if(t>=total())t=0;playing=true;last=performance.now();
+ if(music){music.currentTime=t%(music.duration||1e9);music.loop=true;music.play()}$('play').textContent='Pauza';requestAnimationFrame(loop)}
+function stop(){playing=false;if(music)music.pause();clips.forEach(k=>k.img||k.el.pause());$('play').textContent='Přehrát';if(rec){rec.stop();rec=null}}
+$('play').onclick=()=>playing?stop():start();
+$('seek').oninput=e=>{stop();t=+e.target.value;sync();draw()};
+function ui(){$('line').replaceChildren(...clips.map(k=>{const b=document.createElement('button');b.textContent=k.name+' ('+dur(k).toFixed(1)+' s)';b.style.width=Math.max(70,dur(k)*25)+'px';b.className=k===sel?'on':'';
+ b.onclick=()=>{stop();sel=k;t=clips.slice(0,clips.indexOf(k)).reduce((s,x)=>s+dur(x),0);ui()};return b}));
+ if(sel)for(const p of['in','out','speed','vol','filter'])$(p).value=typeof sel[p]=='number'?Math.round(sel[p]*100)/100:sel[p];
+ $('texts').replaceChildren(...texts.map((x,i)=>{const b=document.createElement('button');b.textContent='Smazat: '+x.text;b.onclick=()=>{texts.splice(i,1);ui()};return b}));
+ t=Math.min(t,total());sync();draw()}
+for(const p of['in','out','speed','vol','filter'])$(p).onchange=e=>{if(!sel)return;stop();let v=e.target.value;if(p!='filter')v=+v;
+ if(p=='in')v=Math.max(0,Math.min(v,sel.out-.1));if(p=='out')v=Math.max(sel.in+.1,Math.min(v,sel.max));sel[p]=v;ui()};
+$('split').onclick=async()=>{stop();const[k,l]=at(t);if(!k||l<.1||dur(k)-l<.1)return alert('Posuň ukazatel doprostřed klipu.');
+ const cut=k.in+l*k.speed,el=k.img?k.el:document.createElement('video');
+ if(!k.img){el.playsInline=true;el.onseeked=()=>draw();await new Promise(ok=>{el.onloadeddata=ok;el.src=k.el.src})}
+ clips.splice(clips.indexOf(k)+1,0,{...k,el,in:cut,gain:k.img?null:audio(el)});k.out=cut;ui()};
+function move(d){const i=clips.indexOf(sel),j=i+d;if(i<0||j<0||j>=clips.length)return;stop();[clips[i],clips[j]]=[clips[j],clips[i]];ui()}
+$('left').onclick=()=>move(-1);$('right').onclick=()=>move(1);
+$('del').onclick=()=>{if(!sel)return;stop();clips=clips.filter(k=>k!==sel);sel=clips[0]||null;ui()};
+function addText(text,col,pos){texts.push({text,col,pos,start:t>=total()?0:t,end:(t>=total()?0:t)+ +$('len').value});ui()}
+$('addt').onclick=()=>{const v=$('txt').value.trim();if(v)addText(v,$('col').value,+$('pos').value)};
+$('tpl').onchange=e=>{const p=T[e.target.value];e.target.value='';if(!p)return;if(!clips.length)return alert('Nejdřív nahraj video.');stop();clips.forEach(k=>k.filter=p[1]);t=0;addText(p[0],p[3],p[2])};
+$('fmt').onchange=e=>{[c.width,c.height]=e.target.value.split('x').map(Number);draw()};
+$('exp').onclick=async()=>{if(!clips.length)return alert('Nejdřív nahraj video.');stop();t=0;sync();if(!ac){ac=new AudioContext();out=ac.createMediaStreamDestination()}await ac.resume();
+ const type=['video/mp4','video/webm'].find(m=>MediaRecorder.isTypeSupported(m)),s=c.captureStream(30);out.stream.getAudioTracks().forEach(a=>s.addTrack(a));
+ const parts=[];rec=new MediaRecorder(s,{mimeType:type,videoBitsPerSecond:8e6});rec.ondataavailable=e=>parts.push(e.data);
+ rec.onstop=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(parts,{type}));a.download='cvak.'+type.split('/')[1];a.click()};
+ rec.start();start()};
+draw();
+</script></html>
