@@ -13,4 +13,4 @@ Otevři `index.html` v Chromu nebo Edge.
 ## Omezení
 - Export běží v reálném čase, nech okno otevřené a viditelné.
 - Formát exportu (MP4 nebo WebM) závisí na prohlížeči.
-- Projekt se neukládá, po zavření stránky zmizí.
+- Projekty se ukládají jen v tomto prohlížeči. Smazáním dat prohlížeče zmizí.
