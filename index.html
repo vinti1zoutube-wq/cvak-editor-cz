@@ -39,9 +39,14 @@ nav{position:sticky;bottom:0;display:flex;background:#2b1d52}nav button{flex:1;p
 <label>Délka (s) <input id="len" type="number" value="3" min="0.5" step="0.5"></label>
 <details><summary>Vzhled textu</summary><div id="styles"></div></details>
 <button id="delt">Smazat text</button><div id="texts"></div><small>Text přetáhni prstem po videu. Tečkami ho zvětšíš.</small></fieldset>
-</aside></main>
+<fieldset id="pA"><legend>✨ Vinti AI</legend><div id="vlist"></div>
+<textarea id="ask" rows="3" style="width:95%" placeholder="Např. udělej z toho rychlé video na TikTok s nadpisem Léto"></textarea>
+<label class="file">Přidat vzorové video<input id="ex" type="file" accept="video/*"></label><div id="exname"></div>
+<button class="main" id="vme">Udělat podle mě</button><button id="vauto">Ať to udělá Vinti sám</button><button id="undo">Vrátit zpět</button>
+<details><summary>Nastavení AI (API klíč)</summary><input id="key" type="password" placeholder="Anthropic API klíč" autocomplete="off"><br><small>Klíč zůstane v tomto prohlížeči, nikdy ho nedávej do souborů na GitHubu. Použití AI se platí. Snímky z videí se odesílají společnosti Anthropic.</small></details>
+<p id="msg" role="status"></p></fieldset></aside></main>
 <div id="line"></div>
-<nav><button data-p="pK">✂️ Střih</button><button data-p="pT">T Text</button><button data-p="pP">♪ Zvuk a formát</button></nav>
+<nav><button data-p="pK">✂️ Střih</button><button data-p="pT">T Text</button><button data-p="pA">✨ Vinti AI</button><button data-p="pP">♪ Zvuk a formát</button></nav>
 <script>
 const $=i=>document.getElementById(i),c=$('c'),g=c.getContext('2d');
 const F={'Bez filtru':'none','Černobílý':'grayscale(1)','Retro':'sepia(.7) contrast(1.1)','Živý':'saturate(1.7)','Chladný':'hue-rotate(20deg) saturate(.8)','Světlý':'brightness(1.25)','Rozmazaný':'blur(6px)'};
@@ -99,6 +104,7 @@ function ui(){$('line').replaceChildren(...clips.map(k=>{const b=document.create
  b.onclick=()=>{stop();sel=k;t=clips.slice(0,clips.indexOf(k)).reduce((s,x)=>s+dur(x),0);ui()};return b}));
  if(sel)for(const p of['in','out','speed','vol','filter'])$(p).value=typeof sel[p]=='number'?Math.round(sel[p]*100)/100:sel[p];
  if(tx){$('txt').value=tx.text;$('size').value=tx.size;$('col').value=tx.col}
+ $('vlist').textContent=clips.length?'Videa: '+clips.map(k=>k.name).join(', '):'Zatím žádné video.';
  $('texts').replaceChildren(...texts.map((x,i)=>{const b=document.createElement('button');b.textContent=x.text;b.onclick=()=>{stop();tx=x;t=x.start;ui()};return b}));
  t=Math.min(t,total());sync();draw();save()}
 for(const p of['in','out','speed','vol','filter'])$(p).onchange=e=>{if(!sel)return;stop();let v=e.target.value;if(p!='filter')v=+v;
@@ -131,7 +137,7 @@ let warned=false;
 function save(){if(busy||!pid||!clips.length)return;const m=document.createElement('canvas');m.width=m.height=108;const k=108/Math.max(c.width,c.height);m.getContext('2d').drawImage(c,0,0,c.width*k,c.height*k);
  const p={id:pid,thumb:m.toDataURL(),fmt:$('fmt').value,texts,music:mfile,clips:clips.map(({file,in:a,out,speed,vol,filter})=>({file,in:a,out,speed,vol,filter}))};
  store('readwrite',o=>o.put(p)).catch(()=>{if(!warned){warned=true;alert('Video se nepodařilo uložit, asi je málo místa.')}})}
-function reset(){stop();clips=[];texts=[];sel=tx=null;t=0;setMusic(null);$('txt').value=''}
+function reset(){stop();back=null;$('msg').textContent='';clips=[];texts=[];sel=tx=null;t=0;setMusic(null);$('txt').value=''}
 async function menu(){stop();save();$('menu').hidden=false;const all=await store('readonly',o=>o.getAll());
  $('saved').replaceChildren(...all.sort((a,b)=>b.id-a.id).map(p=>{const d=document.createElement('div'),o=document.createElement('button'),x=document.createElement('button'),i=new Image();d.className='row';o.className='open';
  i.src=p.thumb;i.alt='';o.append(i,'Video z '+new Date(p.id).toLocaleString('cs'));o.onclick=()=>open(p);x.textContent='Smazat';
@@ -139,6 +145,44 @@ async function menu(){stop();save();$('menu').hidden=false;const all=await store
  if(!all.length)$('saved').textContent='Zatím tu nic není.'}
 async function open(p){if(busy)return;busy=true;reset();pid=p.id;$('fmt').value=p.fmt;[c.width,c.height]=p.fmt.split('x').map(Number);
  try{for(const k of p.clips)clips.push(Object.assign(await media(k.file),k));texts=p.texts;setMusic(p.music);sel=clips[0];$('menu').hidden=true;ui();busy=false}catch{pid=null;busy=false;alert('Video se nepodařilo otevřít.')}}
+let example=null,back=null,working=false;
+try{$('key').value=localStorage.getItem('vkey')||''}catch{}
+$('key').onchange=e=>{try{localStorage.setItem('vkey',e.target.value.trim())}catch{}};
+$('ex').onchange=e=>{example=e.target.files[0]||null;$('exname').textContent=example?'Vzor: '+example.name:''};
+const once=(el,ev)=>new Promise((ok,no)=>{el.addEventListener(ev,ok,{once:true});el.addEventListener('error',no,{once:true})});
+async function frames(file,times){const img=file.type.startsWith('image'),el=document.createElement(img?'img':'video'),url=URL.createObjectURL(file),res=[];el.muted=true;el.preload='auto';
+ const ready=once(el,img?'load':'loadeddata');el.src=url;await ready;
+ for(const f of img?[0]:times){if(!img){const w=once(el,'seeked');el.currentTime=el.duration*f;await w}
+  const m=document.createElement('canvas'),W=el.videoWidth||el.naturalWidth,H=el.videoHeight||el.naturalHeight,k=320/Math.max(W,H);m.width=W*k;m.height=H*k;m.getContext('2d').drawImage(el,0,0,m.width,m.height);
+  res.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:m.toDataURL('image/jpeg',.7).split(',')[1]}})}
+ const d=el.duration;URL.revokeObjectURL(url);return[res,d]}
+const num=(v,a,b,d)=>Number.isFinite(+v)?Math.max(a,Math.min(b,+v)):d;
+function apply(p){back={clips:clips.map(k=>({...k})),texts:texts.map(x=>({...x})),fmt:$('fmt').value};
+ const old=clips,next=[];for(const q of p.clips||[]){const k=old[q.i];if(!k||next.some(n=>n.el===k.el))continue;const a=num(q.in,0,k.max-.2,k.in);
+  next.push({...k,in:a,out:num(q.out,a+.2,k.max,k.out),speed:[.5,1,1.5,2].includes(q.speed)?q.speed:1,filter:F[q.filter]?q.filter:'Bez filtru'})}
+ if(next.length)clips=next;
+ texts=(p.texts||[]).map(x=>({text:String(x.text),col:/^#[0-9a-f]{6}$/i.test(x.col)?x.col:'#ffffff',x:num(x.x,0,1,.5),y:num(x.y,0,1,.8),size:Math.round(num(x.size,1,100,33)),style:S[x.style]?x.style:'Klasický',start:num(x.start,0,3600,0),end:num(x.end,0,3600,3)}));
+ if([...$('fmt').options].some(o=>o.value===p.fmt)){$('fmt').value=p.fmt;[c.width,c.height]=p.fmt.split('x').map(Number)}
+ sel=clips[0];tx=null;t=0;ui()}
+async function vinti(auto){if(working)return;const say=m=>$('msg').textContent=m,key=$('key').value.trim(),ask=$('ask').value.trim();
+ if(!clips.length)return say('Nejdřív nahraj video.');
+ if(!auto&&!ask&&!example)return say('Napiš, co chceš, nebo přidej vzorové video.');
+ stop();
+ if(!key){if(!auto)return say('Na popis a vzor potřebuju API klíč (Nastavení AI).');
+  apply({clips:clips.map((k,i)=>({i,in:k.in,out:Math.min(k.out,k.in+4),filter:'Živý'})),texts:[{text:'Moje video',y:.15,style:'Štítek',end:2}]});return say('Hotovo. Bez klíče jde jen o jednoduchou automatickou úpravu, ne o AI.')}
+ working=true;say('Vinti přemýšlí…');const id=pid,snap=[...clips];
+ try{const content=[];
+  for(const[i,k]of snap.entries()){const at=[.1,.5,.9],[im]=await frames(k.file,at);content.push({type:'text',text:`Klip i=${i}, použitý úsek ${k.in}-${k.out} s, délka souboru ${k.img?'fotka':k.max+' s'}. Snímky v 10, 50 a 90 % souboru:`},...im)}
+  if(example){const[im,d]=await frames(example,[.05,.25,.45,.65,.85]);content.push({type:'text',text:`Vzorové video (${d} s), napodob jeho styl:`},...im)}
+  content.push({type:'text',text:`Jsi Vinti, střihač videí. Zadání: ${auto?'uprav to podle sebe':ask||'uprav to podle vzoru'}. Vrať jen JSON: {"fmt":"720x1280|1280x720|1080x1080","clips":[{"i":0,"in":0,"out":3,"speed":1,"filter":"..."}],"texts":[{"text":"","start":0,"end":2,"x":0.5,"y":0.8,"size":33,"style":"...","col":"#ffffff"}]}. Pořadí v clips je pořadí ve videu. speed: 0.5,1,1.5,2. filter: ${Object.keys(F)}. style: ${Object.keys(S)}.`});
+  const res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:'claude-sonnet-5-6',max_tokens:8000,messages:[{role:'user',content}]})});
+  const data=await res.json();if(!res.ok)throw Error(data.error?.message||res.status);
+  const out=data.content.map(b=>b.text||'').join('');
+  if(id!==pid||snap.some((k,i)=>clips[i]!==k))return say('Video se mezitím změnilo, zkus to znovu.');
+  stop();apply(JSON.parse(out.slice(out.indexOf('{'),out.lastIndexOf('}')+1)));say('Hotovo. Nelíbí? Dej Vrátit zpět.')
+ }catch(e){say('Nepovedlo se: '+e.message)}finally{working=false}}
+$('vme').onclick=()=>vinti(false);$('vauto').onclick=()=>vinti(true);
+$('undo').onclick=()=>{if(!back)return;stop();({clips,texts}=back);$('fmt').value=back.fmt;[c.width,c.height]=back.fmt.split('x').map(Number);back=null;sel=clips[0];tx=null;t=0;ui()};
 $('new').onclick=()=>{reset();pid=Date.now();$('menu').hidden=true;ui();navigator.storage?.persist?.()};
 $('home').onclick=menu;
 menu();
